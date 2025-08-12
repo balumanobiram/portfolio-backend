@@ -1,10 +1,17 @@
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request ,session
 from pymongo import MongoClient
 from bson import ObjectId  # To handle MongoDB's ObjectId type
 from flask_cors import CORS
+from flask_session import Session
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": "*"}})
+app.config["SESSION_TYPE"] = "filesystem"
+app.config["SESSION_PERMANENT"] = False
+app.secret_key = "super-secret-key"  # replace with secure key
+
+Session(app)
+
+CORS(app, supports_credentials=True,origins=["http://localhost:5173"])  # <-- important
 
 # ----------------------------
 # 1. Connect to MongoDB Atlas
@@ -17,7 +24,8 @@ db = client["portfolio_db"]
 
 # Select collection (like a table in SQL)
 collection = db["credentials"]
-
+bankacccollection =db["bankacc"]
+creditacccollection =db["creditcardacc"]
 # ----------------------------
 # 2. CREATE: Add a new user
 # ----------------------------
@@ -36,11 +44,7 @@ def add_user():
 # 3. READ: Get all users
 # ----------------------------
 @app.route("/login", methods=["POST"])
-def get_users():
-    """
-    Fetch all user documents from the database.
-    Converts ObjectId to string for JSON compatibility.
-    """
+def login():
     data = request.json
     username = data.get("username")
     password = data.get("password")
@@ -48,62 +52,46 @@ def get_users():
     if not username or not password:
         return jsonify({"error": "Username and password are required"}), 400
 
-    # Find the user with matching username and password
     user = collection.find_one({"username": username, "password": password})
 
     if not user:
         return jsonify({"error": "Invalid credentials"}), 401
-    print(data)
-    print(user)
-    return jsonify({"message":"User logged in"}), 200
+
+    session["username"] = username
+    print("from login",session)
+    return jsonify({"message": "User logged in","session":session["username"]}), 200
+
+@app.route("/check-session", methods=["GET"])
+def check_session():
+    print(session)
+    if "username" in session:
+        print("i am here")
+        return jsonify({"logged_in": True, "username": session["username"]}), 200
+    print("i shouldnot be here")
+    return jsonify({"logged_in": False}), 200
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return jsonify({"message": "Logged out"}), 200
 
 # ----------------------------
 # 4. READ: Get single user by ID
 # ----------------------------
-@app.route("/users/<id>", methods=["GET"])
-def get_user(id):
-    """
-    Fetch a single user document by its ObjectId.
-    """
-    user = collection.find_one({"_id": ObjectId(id)})
-    if user:
-        user["_id"] = str(user["_id"])
-        return jsonify(user), 200
-    return jsonify({"error": "User not found"}), 404
+@app.route("/addbank", methods=["POST"])
+def addbank():
+    data = request.json  # Get JSON data from request body
+    result = bankacccollection.insert_one(data)  # Insert into MongoDB
+    return jsonify({"message": "Bank added", "id": str(result.inserted_id)}), 200
 
-
-# ----------------------------
-# 5. UPDATE: Update a user by ID
-# ----------------------------
-@app.route("/users/<id>", methods=["PUT"])
-def update_user(id):
-    """
-    Updates a user document by its ObjectId.
-    Expects JSON: {"name": "New Name", "email": "new@example.com"}
-    """
-    data = request.json
-    result = collection.update_one({"_id": ObjectId(id)}, {"$set": data})
-    if result.matched_count:
-        return jsonify({"message": "User updated"}), 200
-    return jsonify({"error": "User not found"}), 404
-
-
-# ----------------------------
-# 6. DELETE: Delete a user by ID
-# ----------------------------
-@app.route("/users/<id>", methods=["DELETE"])
-def delete_user(id):
-    """
-    Deletes a user document by its ObjectId.
-    """
-    result = collection.delete_one({"_id": ObjectId(id)})
-    if result.deleted_count:
-        return jsonify({"message": "User deleted"}), 200
-    return jsonify({"error": "User not found"}), 404
-
+@app.route("/addcreditcard", methods=["POST"])
+def addcredit():
+    data = request.json  # Get JSON data from request body
+    result = creditacccollection.insert_one(data)  # Insert into MongoDB
+    return jsonify({"message": "Credit card added", "id": str(result.inserted_id)}), 200
 
 # ----------------------------
 # 7. Run Flask API
 # ----------------------------
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="localhost", port=5000, debug=True)
